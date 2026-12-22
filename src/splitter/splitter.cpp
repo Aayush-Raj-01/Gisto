@@ -11,10 +11,10 @@
 
 using namespace std;
 
-struct PartInfo{
-    string filename;
-    uint64_t size ;
-    string hash;
+struct PartInfo {
+  string filename;
+  uint64_t size;
+  string hash;
 };
 string calculateSHA256(const string &filename);
 int main() {
@@ -37,7 +37,8 @@ int main() {
   uint64_t bytesWritten = 0;
   int partNumber = 1;
   int part = 1;
-  ofstream output("../partition/part1/part_1.bin", ios::binary);
+  string filename = "../partition/part1/part_1.bin";
+  ofstream output(filename, ios::binary);
 
   if (!output) {
     cout << "Cannot Create output file";
@@ -66,27 +67,32 @@ int main() {
 
       output.close();
 
-
       string hash = calculateSHA256(filename);
 
-      if(hash.empty()){
+      if (hash.empty()) {
         cerr << "Failed to hash: " << filename << endl;
         return 1;
       }
 
-      parts.push_back({
-        filename,
-        filesystem::file_size(filename),
-        hash
-      });
+      string relativePath =
+          filesystem::relative(filename, "../partition").generic_string();
 
-      if (file.peek() == EOF)
+      parts.push_back({relativePath, filesystem::file_size(filename), hash});
+
+      if (file.peek() == EOF) {
+        bytesWritten = 0;
         break;
+      }
 
       partNumber++;
 
-      string filename = "../partition/part" + to_string(part) + "/part_" +
-                        to_string(partNumber) + ".bin";
+      if (partNumber == checkpoint + 190) {
+        checkpoint = partNumber;
+        part++;
+        filesystem::create_directories("../partition/part" + to_string(part));
+      }
+      filename = "../partition/part" + to_string(part) + "/part_" +
+                 to_string(partNumber) + ".bin";
 
       output.open(filename, ios::binary);
 
@@ -96,26 +102,74 @@ int main() {
       }
       bytesWritten = 0;
     }
-
-    if (partNumber == checkpoint + 190) {
-      checkpoint = partNumber;
-      part++;
-      filesystem::create_directories("../partition/part" + to_string(part));
-    }
   }
 
   output.close();
+  if (bytesWritten > 0) {
+    string hash = calculateSHA256(filename);
+
+    if (hash.empty()) {
+      cerr << "Failed to hash: " << filename << endl;
+      return 1;
+    }
+
+    string relativePath =
+        filesystem::relative(filename, "../partition").generic_string();
+
+    parts.push_back({relativePath, filesystem::file_size(filename), hash});
+  }
   file.close();
+  ofstream metadata("../partition");
+  metadata << "FORMAT_VERSION=1\n";
+  metadata << "ARCHIVE_NAME=Project.zip\n";
+  metadata << "ORIGINAL_SIZE=" << filesystem::file_size("Project.zip") << "\n";
+  metadata << "CHUNK_SIZE=" << chunkSize << "\n";
+  metadata << "TOTAL_PARTS=" <<partNumber << "\n";
+  metadata << "TOTAL_FOLDERS=" <<part << "\n";
+  metadata << "\n[PARTS]\n";
+  metadata.close();
+
+  int tempp = 1;
+  int tempp1 = 0;
+  part = 1;
+  ofstream metadata("../partition/part" + to_string(part) + "manifest.txt");
+  for (const auto &p : parts) {
+    if (tempp == tempp1 + 190) {
+      metadata.close();
+      part++;
+      ofstream metadata("../partition/part" + to_string(part) + "manifest.txt");
+
+      if (!metadata) {
+        cerr << "Cannot create metadata file";
+        return 1;
+      }
+
+      metadata << "FORMAT_VERSION=1\n";
+      metadata << "ARCHIVE_NAME=Project.zip\n";
+      metadata << "ORIGINAL_SIZE=" << filesystem::file_size("Project.zip")
+               << "\n";
+      metadata << "CHUNK_SIZE=" << chunkSize << "\n";
+      metadata << "TOTAL_PARTS=" << tempp1 << "-" << tempp << "\n";
+      metadata << "\n[PARTS]\n";
+      tempp1 += 190;
+    }
+    metadata << p.filename << "|" << p.size << "|" << p.hash << "\n";
+  }
+  metadata.close();
 
   return 0;
 }
 
 string calculateSHA256(const string &filename) {
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr);
 
   if (!ctx)
     return "";
+
+  if (EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) != 1) {
+    EVP_MD_CTX_free(ctx);
+    return "";
+  }
 
   ifstream file(filename, ios::binary);
   if (!file) {
